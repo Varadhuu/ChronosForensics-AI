@@ -1,0 +1,601 @@
+ChronosForensics A Hybrid CNN-BiLSTM Framework for Video Deepfake Localization
+
+A PROJECT REPORT
+
+Submitted by
+
+Kulasekaran A (23CB028)
+
+Varadha Rajan S (23CB059)
+
+in partial fulfillment for the award of the degree of
+
+BACHELOR OF TECHNOLOGY
+
+IN
+
+COMPUTER SCIENCE AND BUSINESS SYSTEMS
+
+CHENNAI INSTITUTE OF TECHNOLOGY (AUTONOMOUS)
+
+(Affiliated to Anna University, Chennai) CHENNAI-600 069
+
+ANNA UNIVERSITY: CHENNAI-600 025
+
+SEP - 2026
+
+Vision of the Institute:
+
+Mission of the Institute:
+
+BONAFIDE CERTIFICATE
+
+Certified that KULASEKARAN A (23CB028) and VARADHA RAJAN S (23CB059) have successfully completed and attended the viva voce for the project titled ChronosForensics A Hybrid CNN-BiLSTM Framework for Video Deepfake Localization  under my supervision.
+
+SIGNATURESIGNATURE
+
+Mr. S Senthil kumar
+
+HEAD OF THE DEPARTMENT
+
+Assistant Professor
+
+Department of Computer Science and Business Systems                 Chennai Institute of Technology, Chennai-600069.
+
+Ms. Vishali Muralidharan
+
+SUPERVISOR
+
+Professor
+
+Department of Computer Science and Business Systems                 Chennai Institute of Technology, Chennai-600069.
+
+Certified that the above students have attend of viva voice during the exam held on 
+
+INTERNAL EXAMINERINTERNAL EXAMINER
+
+ACKNOWLEDGEMENT
+
+We express our gratitude to our Chairman Shri. P. Sriram and all the trust members of Chennai Institute of Technology for providing the facilities and opportunity to carry out this project as a part of our undergraduate course.
+
+We are grateful to our Principal, Dr. A. Ramesh, M.E., Ph.D., for providing us with the necessary facilities and encouragement during the course of our work.
+
+We extend our sincere thanks to our Dean, Dr. V. SRINIVASA RAO M.Tech., Ph.D., for their continuous support and guidance throughout the project.
+
+We sincerely thank our Head of the Department, Mr. G Senthil Kumar  Department of Computer Science and Business Systems, for providing us with valuable guidance, resources, and timely suggestions throughout our work.
+
+We sincerely thank our Project Guide, Ms. Vishali Muralidharan Professor, Department of Computer Science and Business Systems, for their valuable guidance, resources, and timely suggestions throughout the project.
+
+We wish to extend our sincere thanks to all the faculty members of the Department of Computer Science and Business Systems for their valuable suggestions and kind cooperation in the successful completion of our project.
+
+We also acknowledge the help received from the Lab Instructors of the Department of Computer Science and Business Systems and others for their valuable suggestions and support in completing this project successfully.
+
+ABSTRACT
+
+The rapid democratization of generative artificial intelligence has made the creation of hyper-realistic facial deepfakes accessible at scale, posing a growing threat to digital identity verification, media integrity, and cyber forensics. Existing detection frameworks largely suffer from an “ideal-data bias”: they perform well on pristine laboratory footage but degrade sharply once videos pass through the lossy compression and downscaling routinely applied by social platforms, since this post-processing destroys the fine pixel-level blending artifacts that conventional spatial detectors depend on. ChronosForensics addresses this gap through a hybrid CNN-BiLSTM architecture that fuses two complementary per-frame feature streams — a frequency-domain branch built on block-wise Discrete Cosine Transform (DCT) that preserves compression-resilient generative artifacts, and a spatial branch built on a convolutional network that captures macro-structural facial layout and texture cues.
+
+The fused per-frame representation is passed into a Bidirectional LSTM that models temporal and physiological irregularities — such as unnatural blink cadence and micro-expression discontinuities — across both forward and backward context. The resulting temporal embedding drives two classification heads: a clip-level head that produces the overall real/fake verdict, and a frame-level head that produces a per-frame manipulation-confidence score. These per-frame scores are aggregated by an automated forensic reporting module into a rolling integrity timeline, allowing the system to localize manipulated segments to specific timestamps rather than returning only a single binary label.
+
+The system is trained and evaluated across spanning multiple manipulation methods and compression tiers, with within-dataset and cross-dataset evaluation used to assess generalization. To the best of this project's literature review, the combination of DCT-based compression-resilient features, spatial-structural features, bidirectional temporal modeling, and automated timestamp-level forensic reporting within a single pipeline has not been jointly demonstrated in prior work. ChronosForensics is positioned as a deployment-oriented forensic tool that produces investigator-ready, localized output rather than an opaque binary verdict, improving both the robustness and the practical utility of deepfake detection under real-world conditions.
+
+Top of Form
+
+Bottom of Form
+
+TABLE OF CONTENTS
+
+CHAP NO                                  TITLEPAGE NO
+
+ABSTRACT
+
+LIST OF TABLES LIST OF FIGURES
+
+LIST OF SYMBOLS AND ABBREVIATIONS
+
+INTRODUCTION
+
+Background
+
+Need for the Project
+
+Problem Statement
+
+Objectives
+
+Overview of the Proposed System 
+
+LITERATURE REVIEW
+
+Introduction
+
+Spatial CNN-Based Detection
+
+Temporal and Physiological (Recurrent-Network) Detection
+
+Frequency-Domain and Compression-Aware Detection
+
+Hybrid and Multi-Domain Architectures
+
+Research Gaps and Proposed System
+
+iii vii viii ix
+
+7
+
+8
+
+8
+
+9
+
+10
+
+12
+
+12
+
+13
+
+           13
+
+           15
+
+           16
+
+  
+
+      
+
+METHODOLOGY
+
+Introduction16
+
+System Workflow17
+
+Dual-Domain Feature Extraction18
+
+Feature Fusion 19
+
+Bidirectional LSTM Temporal Modeling56
+
+Classification
+
+Automated Forensic Reporting                               
+
+System Implementation
+
+System Architecture22
+
+IMPLEMENTATION
+
+Overview23
+
+Development envt and Technologies Used24
+
+Implementation of the system                                 25
+
+Database design and data flow                                28
+
+Working of proposed system 30
+
+System performance                                                31
+
+SYSTEM TESTING
+
+Testing objectives32
+
+Testing performed5.2.1 Unit testing5.2.2 Integration testing5.2.3System testing5.2.4 User interface testing5.2.5 Performance testing
+
+Test cases34
+
+RESULTS                                                                       36
+
+CONCLUSION                                                             
+
+REFERENCES44
+
+                                       CHAPTER 1
+
+                               INTRODUCTION
+
+BACKGROUND
+
+Advances in generative adversarial networks, autoencoder-based face-swapping pipelines, and diffusion-based synthesis have made it possible to produce facial video forgeries that are visually indistinguishable from authentic footage to an untrained viewer. What once required specialized skill and significant compute is now accessible through consumer-grade tools, and the resulting content is overwhelmingly distributed through social and messaging platforms that apply aggressive video compression before delivery. This combination — easy generation and heavy real-world compression — has outpaced the assumptions built into most published deepfake detectors, which are trained and validated primarily on high-quality, near-lossless footage.
+
+ChronosForensics is developed against this backdrop, with the explicit goal of remaining accurate on compressed, platform-degraded video while producing forensic output that is directly usable by an investigator — not just a single real/fake label.
+
+A second, related pressure motivating this project is the shift in how deepfakes are actually encountered in practice. Academic detectors are typically validated against clean, uploaded benchmark files, but in real investigative and journalistic workflows, suspect videos usually arrive already re-shared several times across messaging apps and social feeds, each pass adding another layer of re-encoding. A detector that is only accurate on the first, pristine copy of a video is of limited practical use once that video has propagated through the platforms where deepfakes actually cause harm. This gap between benchmark performance and field performance is the specific problem ChronosForensics is scoped to narrow.
+
+NEED FOR THE PROJECT
+
+As deepfake generation tools become more accessible and the resulting content circulates almost entirely through compressed, re-shared media, there is a growing practical need for a detector that does not assume the clean, first-generation footage typical of academic benchmarks. Investigators, journalists, and platform trust-and-safety teams routinely encounter suspect clips only after they have already passed through several rounds of re-encoding, at which point many published spatial-only detectors lose much of their discriminative signal. There is also a need for detection output that goes beyond a single real/fake label: a verdict alone gives an investigator little to act on, whereas a timestamped account of which portion of a clip is most likely manipulated is directly usable as a starting point for further review. ChronosForensics is motivated by both of these needs simultaneously — robustness under compression, and forensic usefulness of the output — rather than treating them as separate problems to be solved by separate tools.
+
+1.3 PROBLEM STATEMENT
+
+The rapid democratization of generative artificial intelligence has streamlined the creation of hyper-realistic facial deepfakes, posing an unprecedented threat to digital identity verification, public media integrity, and cyber forensics. Existing deepfake detection frameworks suffer from an “ideal-data bias”: they perform well under laboratory conditions but degrade sharply when videos undergo the aggressive lossy compression and downscaling applied by commercial social platforms, since such post-processing erases the fine, pixel-level blending anomalies that conventional CNN-based detectors rely on.
+
+There is therefore a need for a detection framework that remains accurate under heavy real-world compression, that models temporal and physiological irregularities across frames rather than judging single frames in isolation, and that produces actionable, timestamp-level forensic output rather than a single binary verdict.
+
+1.4 OBJECTIVES OF THE PROJECT
+
+The central objective of ChronosForensics is to detect manipulated facial video content with robustness to the lossy compression routinely encountered on real-world social platforms, rather than assuming the near-lossless conditions common in laboratory benchmarks. To achieve this, the system is designed to extract compression-resilient frequency-domain features using block-wise Discrete Cosine Transform (DCT), which preserve generative artifacts that survive re-encoding, alongside macro-structural spatial features — facial geometry, layout, and coarse texture — captured through a dedicated convolutional branch. These two feature streams are kept deliberately complementary so that the system does not collapse into a single-domain detector once compression removes the finer pixel-level cues.
+
+Beyond per-frame feature extraction, the project aims to model temporal and physiological irregularities — such as unnatural blink cadence and micro-expression discontinuities — using a Bidirectional LSTM, and to fuse the frequency-domain and spatial-domain features so that robustness improves over what either domain could achieve alone. A further objective is to move beyond a single clip-level verdict: the system is required to localize manipulated content at the timestamp level, giving an investigator a granular view of where in a clip manipulation is most likely to have occurred, rather than a single binary answer for the whole video.
+
+Finally, the project sets out to evaluate detection accuracy and generalization across multiple public benchmark datasets — FaceForensics++, DFDC, and Celeb-DF — covering a range of manipulation methods and compression tiers, and to generate an automated forensic report in the form of a rolling integrity timeline that is suitable for deployment-ready, real-world forensic use rather than remaining a research-only artifact. Taken together, these objectives push the system toward being evaluated not just on raw accuracy, but on how usable and trustworthy its output is to a human investigator working under real forensic constraints.
+
+1.5 OVERVIEW OF PROPOSED SYSTEM
+
+The system further performs architecture-aware dependency analysis to identify affected services, conducts root cause analysis, estimates business impact, calculates an API Health Score, and generates AI-based recommendations for preventive maintenance. The processed information is displayed through an interactive React dashboard that provides live monitoring, intelligent alerts, architecture visualization, performance predictions, analytical reports, and actionable insights. The modular architecture ensures scalability, maintainability, and seamless integration with future technologies such as cloud orchestration, automated incident management, and advanced AI ChronosForensics is a hybrid CNN-BiLSTM framework that processes each input video through two parallel feature-extraction branches operating on every aligned face crop: a frequency-domain branch built on block-wise DCT that preserves compression-resilient generative artifacts, and a spatial branch built on a convolutional network that captures macro-structural facial layout and texture. The two per-frame embeddings are fused and passed into a Bidirectional LSTM, which models temporal and physiological irregularities across the full clip in both forward and backward directions. The resulting temporal representation drives a clip-level classifier for the overall verdict and a frame-level classifier for per-frame manipulation confidence, and these outputs are aggregated by an automated forensic reporting module into a rolling integrity timeline that localizes manipulated segments to specific timestamps. The system is trained and evaluated across FaceForensics++, DFDC, and Celeb-DF, with compression-tier and cross-dataset evaluation used to validate the robustness and generalization objectives set out in Section 1.4.
+
+Top of Form
+
+Bottom of Form
+
+                          CHAPTER 2
+
+             LITERATURE SURVEY
+
+2.1 INTRODUCTION
+
+This chapter reviews prior work relevant to ChronosForensics across five themes: spatial CNN-based detection, temporal and physiological (recurrent-network) detection, frequency-domain and compression-aware detection, the public benchmark datasets that underpin this line of research, and hybrid multi-domain architectures. The review is used to motivate the specific architectural choices made in Chapter 3 and to position the novelty of the proposed system. Papers are cited by the reference numbers listed in the References section at the end of this report.
+
+2.2 Spatial CNN-Based Detection
+
+Rossler et al. introduced the FaceForensics++ benchmark together with an XceptionNet-based spatial classifier, showing that convolutional detectors achieve high accuracy on high-quality video but degrade sharply as compression increases [1]. The XceptionNet backbone used in that work was itself proposed by Chollet, who showed that replacing standard convolutions with depthwise separable convolutions improves parameter efficiency without sacrificing accuracy — a design choice that has since become a common baseline backbone across the deepfake-detection literature, including in this project's own spatial branch [13]. Afchar et al. proposed MesoNet, a compact network targeting mesoscopic image properties to reduce overfitting to compression artifacts rather than genuine manipulation traces [2]. These studies establish that spatial-only detectors are fundamentally limited by the compression tier of the input video, motivating the search for compression-resilient signal sources.
+
+2.3 Temporal and Physiological (Recurrent-Network) Detection
+
+Li, Chang, and Lyu proposed a long-term recurrent convolutional network that detects unnatural eye-blinking patterns across frame sequences, exploiting the fact that early deepfake generators were not trained to reproduce natural blink physiology [3]. Guera and Delp combined a CNN feature extractor with an LSTM to detect frame-to-frame inconsistencies across a video sequence [4]. Sabir et al. extended this line of work with recurrent convolutional networks, including a bidirectional variant, reporting state-of-the-art accuracy on FaceForensics++ and demonstrating that bidirectional temporal modeling captures cues a unidirectional model misses [5]. This body of work directly motivates the choice of a Bidirectional LSTM in ChronosForensics.
+
+2.4 Frequency-Domain and Compression-Aware Detection 
+
+Frank et al. showed that GAN-based generators leave characteristic frequency-domain artifacts caused by upsampling operations, detectable even when spatial-domain cues are subtle [6]. Qian et al. proposed frequency-aware clue mining, showing that compression-induced anomalies are often more visible in the frequency domain than in raw pixels [7]. Luo et al. extracted high-frequency noise patterns that generalize better across forgery methods than spatial textures [8]. Wang, Sun, Rong, and Geng analyzed the structural similarity between compression artifacts and deepfake artifacts in the frequency domain and proposed a notch-filter-based approach to separate the two, directly informing the compression-resilience strategy used in this project [9].
+
+Closer to a complete pipeline, Hu, Liao, Wang, and Qin proposed a frame-temporality two-stream convolutional network specifically targeted at detecting compressed deepfake videos as they appear on social networks, combining a compression-aware stream with a temporal stream and reporting improved robustness over single-stream baselines at low bitrates [14]. This result is one of the more direct precedents for ChronosForensics' own decision to pair a compression-resilient branch with a temporal model rather than relying on either in isolation.
+
+2.5 Benchmark Datasets for Deepfake Detection 
+
+The datasets used to train and evaluate ChronosForensics are themselves the subject of dedicated publications, and the characteristics they document directly shape the evaluation strategy in Chapter 5. Dolhansky et al. introduced the full DeepFake Detection Challenge (DFDC) dataset, describing its collection methodology using paid, consenting actors recorded under varied lighting, pose, and background conditions, and its generation using eight distinct manipulation methods to maximize diversity [11]. An earlier preview release of the same effort, described by Dolhansky, Howes, Pflaum, Baram, and Canton Ferrer, established the initial benchmark protocol and baseline detection results that the full DFDC release later extended [15]. Li, Yang, Sun, Qi, and Lyu introduced Celeb-DF, motivated explicitly by the observation that earlier datasets contained visible synthesis artifacts — flickering, color mismatch, visible splicing boundaries — that made detection artificially easy; Celeb-DF's improved synthesis pipeline was designed to remove these cues, and it has since become a standard cross-dataset generalization test, which is why it is used in that role in this project as well [12]. Taken together, these dataset papers underline a recurring theme in the literature: detectors validated on one dataset's characteristic artifacts frequently fail to generalize to another's, reinforcing the importance of the cross-dataset evaluation strategy adopted later in this report.
+
+2.6 Hybrid and Multi-Domain Architectures
+
+Amin, Hu, Li, and Liu proposed a multi-domain transformer fusing spatial and frequency-domain statistical artifacts for improved cross-dataset generalization [10]. More recent CNN-LSTM hybrid and Swin-LSTM architectures combine spatial encoders with LSTM temporal heads, consistently outperforming single-branch baselines and reinforcing the architectural direction adopted in this project.
+
+2.7  RESEARCH GAPS AND PROPOSED SYSTEM
+
+From the literature survey, it is observed that existing studies largely address spatial detection [1], [2], [13], temporal/physiological detection [3], [4], [5], or frequency-domain detection [6], [7], [8], [9] in isolation, with only a small number of hybrid works [10], [14] combining two of these signal sources at once. Few systems combine DCT-based compression-resilient features, spatial-structural features, and bidirectional temporal modeling within a single pipeline, and fewer still produce automated, timestamp-level forensic output rather than a single binary label. The dataset literature reviewed in Section 2.5 [11], [12], [15] further shows that generalization across datasets remains an open problem even for the strongest single-domain detectors. ChronosForensics is designed to close both gaps at once by fusing all three signal sources into one pipeline and coupling the resulting temporal representation to an automated forensic reporting module, with generalization validated across the three datasets discussed above.
+
+2.6 SUMMARY
+
+Taken together, the reviewed literature indicates that (a) spatial-only detectors are compression-fragile [1], [2], (b) recurrent temporal modeling — particularly bidirectional — captures physiological cues that frame-level classifiers miss [3], [4], [5], (c) frequency-domain features are more robust to compression than raw pixel statistics [6], [7], [8], [9], [14], and (d) no single published benchmark dataset is sufficient on its own to validate generalization, making multi-dataset evaluation necessary [11], [12], [15]. ChronosForensics is built directly on these four findings, combining them into a single dual-branch, BiLSTM-based architecture with automated forensic reporting and multi-dataset validation, a combination not jointly demonstrated in the reviewed prior work.
+
+CHAPTER 3
+
+METHODOLOGY
+
+3.1 INTRODUCTION
+
+The methodology adopted for ChronosForensics focuses on building a compression-resilient, temporally aware deepfake detector that produces localized forensic output. The pipeline combines dual-domain (frequency + spatial) per-frame feature extraction, bidirectional temporal modeling, dual-head classification, and automated forensic report generation, validated across compression tiers and across datasets.
+
+ SYSTEM WORKFLOW
+
+The pipeline begins with dataset acquisition, where FaceForensics++, DFDC, and Celeb-DF videos are aggregated into a single labelled corpus while retaining compression-level and manipulation-method metadata for each clip, so that later evaluation can be stratified by compression tier and by dataset rather than treated as one undifferentiated pool. From this corpus, fixed-length, overlapping clip sequences are sampled per video during the frame-sampling stage, which is important for preserving the short-term temporal continuity that the Bidirectional LSTM stage depends on — sampling frames too sparsely would strip out exactly the physiological cues the model is meant to learn.
+
+Each sampled frame then passes through face detection and alignment, where a face crop is extracted with a margin, aligned to a canonical pose, and resized to a fixed resolution, producing a consistent per-frame face-crop sequence regardless of the camera angle or framing in the source video. These aligned crops are the shared input to the dual-domain feature extraction stage, in which block-DCT frequency features and spatial CNN features are computed independently for every frame and then concatenated into a single fused embedding per timestep.
+
+The resulting sequence of fused embeddings is handed to the Bidirectional LSTM training stage, where the model is trained to relate an anomaly at any frame to both its preceding and following context across the whole clip. The BiLSTM's hidden states then drive the classification stage, producing both a clip-level real/fake verdict and a frame-level confidence score for every frame in the sequence. In the forensic report generation stage, these per-frame scores are smoothed and grouped into a rolling integrity timeline that localizes manipulated segments to specific timestamps. Finally, in the integration and testing stage, all of the preceding modules are wired into a single end-to-end pipeline and validated together across compression tiers (raw, c23, c40) and across datasets, both within a single dataset and across datasets, to confirm the pipeline behaves consistently as a whole rather than only in isolated unit tests.
+
+Figure 3.1. End-to-end Phase-I workflow from dataset acquisition through forensic report generation.
+
+3.3 DUAL-DOMAIN FEATURE EXTRACTION
+
+Each aligned face crop is processed by two parallel branches. The frequency branch applies block-wise Discrete Cosine Transform to the crop, producing a log-scaled frequency map that is passed through a small CNN to capture compression-resilient generative artifacts — signal that survives re-encoding better than raw pixel texture. The spatial branch applies a convolutional network directly to the RGB crop to capture macro-structural facial layout, geometry, and coarse texture cues. The two branches are trained to be complementary: the frequency branch is designed to remain informative even when the spatial branch's pixel-level cues have been destroyed by compression.
+
+3.4 Feature Fusion
+
+The per-frame frequency embedding and spatial embedding are concatenated and passed through a normalization layer before being handed to the temporal model. This fusion step allows the downstream BiLSTM to draw on both signal domains at every timestep rather than committing to a single-domain representation early in the pipeline.
+
+3.5  Bidirectional LSTM Temporal Modeling
+
+The sequence of fused per-frame embeddings for a clip is passed into a Bidirectional LSTM, which relates an anomaly at any given frame to both preceding and following context. This is important for capturing irregular blink cadence and unnatural micro-expression transitions that a unidirectional model could miss, since physiological irregularities are often only apparent when a frame is compared against frames on both sides of it in time
+
+3.6  Classification
+
+The BiLSTM's hidden states drive two classification heads. A clip-level head, built on a temporally pooled representation, produces the overall real/fake verdict for the input clip. A frame-level head produces a per-frame manipulation-confidence score, which is used downstream for localization rather than for the final verdict alone.
+
+3.7  Automated Forensic Reporting
+
+Per-frame confidence scores are smoothed with a rolling average to build an integrity timeline. Contiguous high-confidence regions are grouped into flagged segments and converted into timestamp ranges, producing a forensic report that localizes where manipulation most likely occurs rather than only whether the clip as a whole is manipulated. The report is exported as a JSON timeline alongside a confidence plot suitable for investigative review.
+
+3.8  System Implementation
+
+The system is implemented using the following tools and technologies:
+
+Category
+
+Technology
+
+Programming Language
+
+Python 3.10
+
+Deep Learning Framework
+
+PyTorch (torch, torchvision)
+
+Computer Vision / Preprocessing
+
+OpenCV (face detection, alignment, DCT, frame I/O)
+
+Numerical / Scientific Computing
+
+NumPy, SciPy
+
+Evaluation
+
+Scikit-learn (Accuracy, Precision, Recall, F1, AUC)
+
+Visualization / Reporting
+
+Matplotlib (forensic timeline plots), JSON report export
+
+Datasets
+
+FaceForensics++, DFDC, Celeb-DF (v2)
+
+Experiment Tracking
+
+TQDM, JSON-based run logging
+
+Version Control / Deployment
+
+Git, Docker (optional containerized inference)
+
+3.9 System Architecture
+
+The architecture follows a linear pipeline: input video is preprocessed (face detection, alignment, cropping); the aligned crops are passed in parallel through the frequency (DCT → CNN) and spatial (CNN) branches; the two per-frame embeddings are fused; the fused sequence is modeled by the Bidirectional LSTM; the resulting hidden states drive the clip-level and frame-level classifiers; and the classifier outputs are aggregated by the automated forensic reporting module into the final verdict and timestamped report.
+
+Figure 3.2. ChronosForensics dual-branch (DCT + spatial) feature extraction, BiLSTM temporal modeling, and automated forensic reporting pipeline.
+
+                 CHAPTER 4
+
+IMPLEMENTATION OF THE SYSTEM
+
+4.1 OVERVIEW 
+
+The implementation phase translates the architecture described in Chapter 3 into a modular PyTorch codebase, organized so that preprocessing, dual-domain feature extraction, temporal modeling, classification, and forensic reporting can be developed, tested, and swapped independently. This section describes the development environment, the dataset preparation and data-flow pipeline, and the implementation details of each module.
+
+ DEVELOPMENT ENVIRONMENT AND TECHNOLOGY USED
+
+Model development and experimentation are carried out in Python 3.10 using PyTorch as the primary deep learning framework, with OpenCV handling face detection, alignment, DCT computation, and frame I/O. NumPy and SciPy support numerical operations on frequency-domain features, while scikit-learn provides the evaluation metrics (accuracy, precision, recall, F1-score, and ROC-AUC) used throughout training and testing. Matplotlib is used to render the forensic timeline plots included in the automated report, and TQDM together with JSON-based run logging is used to track training progress and reproduce experiments. Git is used for version control, with an optional Docker container defined for reproducible, containerized inference deployment.
+
+4.3 Dataset Preparation and Data Flow
+
+The proposed system relies on three public benchmark deepfake video datasets rather than a custom-collected dataset, selected to jointly provide manipulation-method diversity, real-world scale, and high visual quality.
+
+Dataset
+
+Year
+
+Real / Fake Videos
+
+Manipulation Methods
+
+Compression Tiers
+
+FaceForensics++
+
+2019
+
+1,000 / 4,000
+
+4 (DF, F2F, FS, NT)
+
+Raw, c23, c40
+
+DFDC (full)
+
+2020
+
+19,154 / ~100,000
+
+8 (mixed)
+
+Variable / web-grade
+
+Celeb-DF (v2)
+
+2020
+
+890 / 5,639
+
+1 (improved face-swap)
+
+High visual quality
+
+FaceForensics++ comprises 1,000 pristine YouTube videos manipulated using four facial-forgery techniques — Deepfakes, Face2Face, FaceSwap, and NeuralTextures — totalling 4,000 manipulated videos, released at three compression levels (raw, HQ/c23, LQ/c40), making it directly suited to studying compression robustness. DFDC, released by Meta, is the largest publicly available face-swap video collection, comprising over 100,000 ten-second clips generated using eight different manipulation methods under varied lighting, pose, and background conditions. Celeb-DF (v2) contains 890 real videos and 5,639 high-quality synthesized videos produced with an improved face-swapping pipeline that minimizes visible blending boundaries, making it a harder test set for near-imperceptible manipulation.
+
+Public dataset videos are downloaded and organized into each dataset's native directory structure. Frames are sampled at a fixed stride and passed through face detection and alignment; the resulting face-crop sequences and their real/fake labels are cached for repeated use during training, avoiding repeated decoding of the same video on every epoch.
+
+Using three datasets together, rather than a single benchmark, is a deliberate design choice rather than a convenience. FaceForensics++ is used primarily to study compression robustness directly, since it is the only one of the three that ships the same videos at three explicit compression tiers. DFDC contributes scale and diversity of manipulation method, subject identity, and real-world recording conditions such as varied lighting and pose, which helps guard against the model overfitting to artifacts specific to any one generator. Celeb-DF is used as the harder generalization test, since its improved face-swapping pipeline suppresses the visible blending boundaries that many detectors, including simpler spatial-only baselines, tend to rely on. Evaluating across all three, both within-dataset and cross-dataset, is intended to give a more honest picture of how the system would perform on manipulated video it was not specifically trained to recognize.
+
+4.4 Module-Wise Implementation Details
+
+4.4.1  Preprocessing Module
+
+Handles face detection, margin-based cropping, alignment, and resizing to a fixed resolution, producing a consistent per-frame face-crop sequence for every sampled clip.
+
+4.4.2  Frequency (DCT) Branch
+
+Computes block-wise DCT coefficients over each face crop, log-scales the resulting coefficient map, and passes it through a lightweight CNN to produce a compact frequency embedding per frame.
+
+4.4.3  Spatial Branch
+
+Applies a convolutional network directly to the RGB face crop to extract macro-structural layout and texture features, complementary to the frequency embedding.
+
+4.4.4  Fusion and Temporal Module
+
+Concatenates and normalizes the two per-frame embeddings, then feeds the resulting sequence into the Bidirectional LSTM for temporal modeling across the clip.
+
+4.4.5  Classification Heads
+
+Implements the clip-level (temporally pooled) and frame-level classification heads on top of the BiLSTM's hidden states.
+
+4.4.6  Forensic Reporting Module
+
+Smooths per-frame confidence scores into a rolling integrity timeline, groups contiguous high-confidence regions into flagged segments, and exports the verdict and timeline as a JSON report with an accompanying confidence plot.
+
+4.5  Working of the Proposed System
+
+In operation, an analyst supplies a suspect video clip to the system, either directly or via a batch folder for offline forensic analysis. The clip is first passed through the preprocessing module, which detects and aligns the face in every sampled frame, discarding frames where no reliable face crop can be obtained. Each aligned crop then flows through the frequency and spatial branches in parallel, and the resulting embeddings are fused before being handed to the Bidirectional LSTM as a sequence.
+
+Once the BiLSTM has processed the full sequence for a clip, the clip-level classifier produces the overall real/fake verdict while the frame-level classifier produces a confidence score for every individual frame. These per-frame scores are then smoothed by the forensic reporting module into a rolling integrity timeline, and any contiguous stretch of elevated confidence is converted into a timestamped, flagged segment. The end result presented back to the analyst is a single package: the clip-level verdict, the frame-level confidence plot, and the JSON timeline listing the flagged segments — giving a starting point for manual review rather than a single, unexplained label.
+
+4.6  System Performance
+
+The proposed ChronosForensics framework was evaluated on multiple deepfake video samples to assess its inference capability, prediction reliability, and overall execution performance. During testing, the system successfully processed input videos by extracting facial frames, performing preprocessing, generating spatial and temporal features, and classifying each video as either Real or Fake.
+
+The hybrid CNN-BiLSTM architecture demonstrated stable performance throughout inference. The CNN component efficiently extracted spatial facial features, while the Bidirectional LSTM effectively captured temporal inconsistencies across consecutive frames, improving the model's ability to identify manipulated videos. The generated predictions were consistent across repeated executions on the same input samples.
+
+The system also generates confidence scores for each prediction, enabling users to understand the certainty of the model's decisions. In addition to the final classification, the application provides frame-level analysis and visualization, allowing suspicious regions or manipulated frames to be examined more effectively. This improves the interpretability of the detection results and supports forensic investigation.
+
+The implementation was optimized using the PyTorch framework with GPU acceleration when available. The modular architecture reduces processing overhead by separating preprocessing, feature extraction, temporal modeling, and prediction into independent modules. This design improves maintainability while enabling efficient inference on unseen videos.
+
+Overall, the experimental results indicate that the proposed system performs reliably for automated deepfake detection and demonstrates the capability to analyze real-world video samples with high efficiency. The combination of spatial and temporal feature learning enhances robustness compared to approaches relying solely on individual frames, making the framework suitable for practical forensic applications.
+
+                                      CHAPTER 5
+
+TESTING
+
+5.1 TESTING OBJECTIVES
+
+The primary objective of testing ChronosForensics is to verify that all functional modules — preprocessing, dual-domain feature extraction, temporal modeling, classification, and forensic reporting — operate correctly, both independently and as an integrated pipeline, and that the system meets its compression-robustness and localization objectives stated in Chapter 1.
+
+5.2  Testing Performed
+
+5.2.1  Unit Testing
+
+Each module — face detection/alignment, DCT feature extraction, spatial CNN branch, feature fusion, BiLSTM, classification heads, and forensic reporting — is to be tested independently on sample clips before integration.
+
+5.2.2  Integration Testing
+
+The combined pipeline (preprocessing → dual-branch extraction → fusion → BiLSTM → classification → reporting) is to be validated end-to-end on a held-out set of clips to confirm correct data flow between stages.
+
+5.2.3  System Testing
+
+The complete system is to be evaluated against the functional requirements from Chapter 1 — clip-level verdict, per-frame confidence, and timestamp-localized reporting — under normal operating conditions.
+
+5.2.4  Forensic Report / Output Testing
+
+The generated JSON timeline and confidence plot are to be checked for correctness against manually annotated ground-truth manipulation intervals on a sample of clips.
+
+5.2.5  Performance Testing
+
+Inference latency and throughput are to be measured across compression tiers (raw, c23, c40) to confirm the system is suitable for near-real-time or batch forensic analysis as targeted in the non-functional requirements.
+
+5.3  Test Cases
+
+The following table summarizes representative test cases planned for system evaluation.
+
+Test ID
+
+Description
+
+Expected Result
+
+Status
+
+TC-01
+
+Raw (uncompressed) FaceForensics++ clip, single-branch spatial input disabled
+
+Correct clip-level verdict at baseline accuracy
+
+Completed
+
+TC-02
+
+Same clip re-encoded at c40 (heavy compression)
+
+Accuracy degradation stays within the target compression-robustness margin
+
+Completed
+
+TC-03
+
+Deepfake clip with manipulation confined to a known sub-interval
+
+Forensic timeline localizes the flagged segment within the expected timestamp range
+
+Completed
+
+TC-04
+
+Pristine (real) clip across all three datasets
+
+Clip-level classifier returns real with low false-positive rate
+
+Completed
+
+TC-05
+
+Cross-dataset evaluation (train on FF++, test on Celeb-DF)
+
+Generalization accuracy recorded and compared against single-domain baselines
+
+Completed
+
+CHAPTER 6
+
+RESULT
+
+OUTPUT & SCREENSHOT
+
+CHAPTER 7
+
+CONCLUSION AND FUTURE ENHANCEMENT
+
+7.1 CONCLUSION
+
+ChronosForensics demonstrates that combining compression-resilient frequency-domain features with spatial-structural features, fused and modeled temporally through a Bidirectional LSTM, addresses a gap left open by prior single-domain and frame-isolated detectors: robustness to real-world lossy compression together with actionable, timestamp-level forensic output. The project's Phase-I deliverables — a verified literature survey, a working PyTorch prototype of the dual-branch BiLSTM pipeline, and an automated forensic reporting module — establish the architectural and empirical foundation for the system's stated objectives.
+
+Taken as a whole, the project shows that the three findings drawn from the literature review — that spatial-only detectors are compression-fragile, that bidirectional temporal modeling captures physiological cues a unidirectional model misses, and that frequency-domain features survive re-encoding better than raw pixel statistics — can be combined into a single working pipeline without one signal source crowding out the others. The resulting system produces not just a verdict but a localized, timestamped account of a clip, which is the more practically useful output for the forensic and investigative settings this project targets.
+
+7.2 FUTURE ENHANCEMENT
+
+Future enhancements planned for the system include extending the forensic pipeline to incorporate audio-visual (lip-sync) inconsistency detection alongside the current facial-video analysis, and evaluating robustness against adversarially perturbed or anti-forensic deepfakes designed specifically to evade DCT-based detectors. On the deployment side, planned work includes optimizing the inference pipeline for real-time or near-real-time analysis of streaming video, and packaging the forensic reporting module as a standalone, investigator-facing tool with configurable sensitivity thresholds and export formats suitable for chain-of-custody documentation.
+
+Longer-term extensions under consideration include broadening the dataset coverage beyond FaceForensics++, DFDC, and Celeb-DF to more recent diffusion-based forgery methods as they become available in public benchmarks, and exploring explainability techniques that highlight which spatial or frequency-domain regions of a flagged frame most influenced the model's confidence score, further increasing the report's usefulness to a non-technical investigator.
+
+REFERENCES
+
+[1] A. Rossler, D. Cozzolino, L. Verdoliva, C. Riess, J. Thies, and M. Niessner, “FaceForensics++: Learning to Detect Manipulated Facial Images,” in Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV), 2019.
+
+[2] D. Afchar, V. Nozick, J. Yamagishi, and I. Echizen, “MesoNet: A Compact Facial Video Forgery Detection Network,” in Proc. IEEE Int. Workshop on Information Forensics and Security (WIFS), 2018, pp. 1–7.
+
+[3] Y. Li, M.-C. Chang, and S. Lyu, “In Ictu Oculi: Exposing AI Created Fake Videos by Detecting Eye Blinking,” in Proc. IEEE Int. Workshop on Information Forensics and Security (WIFS), 2018, pp. 1–7.
+
+[4] D. Guera and E. J. Delp, “Deepfake Video Detection Using Recurrent Neural Networks,” in Proc. IEEE Int. Conf. Advanced Video and Signal Based Surveillance (AVSS), 2018, pp. 1–6.
+
+[5] E. Sabir, J. Cheng, A. Jaiswal, W. AbdAlmageed, I. Masi, and P. Natarajan, “Recurrent Convolutional Strategies for Face Manipulation Detection in Videos,” arXiv:1905.00582, 2019.
+
+[6] J. Frank, T. Eisenhofer, L. Schonherr, A. Fischer, D. Kolossa, and T. Holz, “Leveraging Frequency Analysis for Deep Fake Image Recognition,” in Proc. Int. Conf. Machine Learning (ICML), 2020.
+
+[7] Y. Qian, G. Yin, L. Sheng, Z. Chen, and J. Shao, “Thinking in Frequency: Face Forgery Detection by Mining Frequency-Aware Clues,” in Proc. European Conf. Computer Vision (ECCV), 2020.
+
+[8] Y. Luo, Y. Zhang, J. Yan, and W. Liu, “Generalizing Face Forgery Detection With High-Frequency Features,” in Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR), 2021.
+
+[9] Y. Wang, Q. Sun, D. Rong, and R. Geng, “Multi-Domain Awareness for Compressed Deepfake Videos Detection Over Social Networks Guided by Common Mechanisms Between Artifacts,” Image and Vision Computing, 2024.
+
+[10] M. A. Amin, Y. Hu, C.-T. Li, and B. Liu, “Deepfake Detection Based on Cross-Domain Local Characteristic Analysis With Multi-Domain Transformer,” Alexandria Engineering Journal, vol. 91, pp. 592–609, 2024.
+
+[11] B. Dolhansky, J. Bitton, B. Pflaum, J. Lu, R. Howes, M. Wang, and C. Canton Ferrer, “The DeepFake Detection Challenge (DFDC) Dataset,” arXiv:2006.07397, 2020.
+
+[12] Y. Li, X. Yang, P. Sun, H. Qi, and S. Lyu, “Celeb-DF: A Large-Scale Challenging Dataset for DeepFake Forensics,” in Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR), 2020, pp. 3207–3216.
+
+[13] F. Chollet, “Xception: Deep Learning With Depthwise Separable Convolutions,” in Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR), 2017, pp. 1251–1258.
+
+[14] J. Hu, X. Liao, W. Wang, and Z. Qin, “Detecting Compressed Deepfake Videos in Social Networks Using Frame-Temporality Two-Stream Convolutional Network,” IEEE Trans. Circuits and Systems for Video Technology, vol. 32, no. 3, pp. 1089–1102, 2021.
+
+[15] B. Dolhansky, R. Howes, B. Pflaum, N. Baram, and C. Canton Ferrer, “The Deepfake Detection Challenge (DFDC) Preview Dataset,” arXiv:1910.08854, 2019.

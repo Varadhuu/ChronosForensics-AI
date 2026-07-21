@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChronosForensics - Deepfake Localization Dashboard</title>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Fira+Code:wght@400;600&display=swap" rel="stylesheet">
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <div class="background-glow bg-glow-1"></div>
+    <div class="background-glow bg-glow-2"></div>
+    
+    <div class="dashboard-wrapper">
+        <!-- HEADER -->
+        <header class="main-header">
+            <div class="logo-area">
+                <div class="logo-icon">
+                    <i class="fa-solid fa-user-shield pulse-glow"></i>
+                </div>
+                <div class="logo-text">
+                    <h1>CHRONOS<span>FORENSICS</span></h1>
+                    <p>Hybrid CNN-BiLSTM Video Deepfake Localization Framework</p>
+                </div>
+            </div>
+            <div class="status-indicator">
+                <span class="pulse-dot"></span>
+                <span>SYSTEM ONLINE</span>
+                <span class="divider">|</span>
+                <span class="version">V1.0.0 (PHASE-I)</span>
+            </div>
+        </header>
+
+        <!-- MAIN DASHBOARD GRID -->
+        <main class="dashboard-grid">
+            
+            <!-- LEFT COLUMN: CONTROLS & SETTINGS -->
+            <div class="card glass-card panel-controls">
+                <div class="card-header">
+                    <h2><i class="fa-solid fa-sliders"></i> System Input & Controls</h2>
+                </div>
+                <div class="card-body">
+                    <!-- DRAG DROP AREA -->
+                    <div class="upload-zone" id="uploadZone">
+                        <i class="fa-solid fa-cloud-arrow-up upload-icon"></i>
+                        <p class="upload-title">Staged Video Ingest</p>
+                        <p class="upload-subtitle">Drag & Drop or Click to Browse</p>
+                        <input type="file" id="videoFileInput" accept="video/mp4, video/avi, video/mov, video/mkv" style="display: none;">
+                        <div class="file-info-badge" id="fileInfoBadge" style="display: none;">
+                            <i class="fa-solid fa-file-video"></i> <span id="fileNameDisplay">video.mp4</span>
+                        </div>
+                    </div>
+                    
+                    <!-- UPLOAD PROGRESS -->
+                    <div class="progress-container" id="uploadProgressContainer" style="display: none;">
+                        <div class="progress-labels">
+                            <span>Ingesting stream...</span>
+                            <span id="uploadPercent">0%</span>
+                        </div>
+                        <div class="progress-bar-bg">
+                            <div class="progress-bar-fill" id="uploadProgressBar" style="width: 0%;"></div>
+                        </div>
+                    </div>
+
+                    <!-- MOCK/SIMULATION PARAMS FOR DEMO -->
+                    <div class="simulation-section">
+                        <div class="toggle-container">
+                            <label class="switch">
+                                <input type="checkbox" id="simulateFakeToggle">
+                                <span class="slider-round"></span>
+                            </label>
+                            <span class="toggle-label">Inject Simulated Forgery (Demo Mode)</span>
+                        </div>
+                        
+                        <div class="slider-group" id="simulationSliders">
+                            <div class="slider-row">
+                                <label>Anomaly Start: <span id="fakeStartVal">35</span>%</label>
+                                <input type="range" id="fakeStartSlider" min="0" max="100" value="35">
+                            </div>
+                            <div class="slider-row">
+                                <label>Anomaly End: <span id="fakeEndVal">70</span>%</label>
+                                <input type="range" id="fakeEndSlider" min="0" max="100" value="70">
+                            </div>
+                        </div>
+                    </div>
+
+                    <button class="btn btn-primary btn-block" id="analyzeBtn" disabled>
+                        <i class="fa-solid fa-magnifying-glass-chart"></i> Run Forensic Analysis
+                    </button>
+                </div>
+            </div>
+
+            <!-- CENTER COLUMN: VIDEO & LIVE TRACKER -->
+            <div class="card glass-card panel-video">
+                <div class="card-header">
+                    <h2><i class="fa-solid fa-video"></i> Evidence Feed Playback</h2>
+                    <div class="badge badge-pulse" id="playbackBadge">STANDBY</div>
+                </div>
+                <div class="card-body video-container-parent">
+                    <div class="video-placeholder" id="videoPlaceholder">
+                        <i class="fa-solid fa-film"></i>
+                        <p>Awaiting video ingestion</p>
+                    </div>
+                    <div class="video-wrapper" id="videoWrapper" style="display: none;">
+                        <video id="evidenceVideo" controls></video>
+                        <canvas id="faceOverlayCanvas"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT COLUMN: DUAL-BRANCH DIAGNOSTICS -->
+            <div class="card glass-card panel-diagnostics">
+                <div class="card-header">
+                    <h2><i class="fa-solid fa-chart-network"></i> Dual-Branch Diagnostics</h2>
+                </div>
+                <div class="card-body diagnostic-displays">
+                    <!-- SPATIAL CNN FEED -->
+                    <div class="diagnostic-box">
+                        <div class="diag-label">
+                            <span>Spatial Branch (RGB Face Crop)</span>
+                            <span class="diag-resolution">224 x 224</span>
+                        </div>
+                        <div class="diag-display-frame">
+                            <img id="spatialCropImg" src="/css/placeholder_crop.jpg" alt="RGB Face Feed">
+                            <div class="diag-overlay-grid"></div>
+                            <div class="diag-scanline"></div>
+                        </div>
+                    </div>
+                    <!-- FREQUENCY DCT FEED -->
+                    <div class="diagnostic-box">
+                        <div class="diag-label">
+                            <span>Frequency Branch (Block-DCT Log-Map)</span>
+                            <span class="diag-resolution">88 x 88</span>
+                        </div>
+                        <div class="diag-display-frame">
+                            <img id="freqSpectrogramImg" src="/css/placeholder_dct.jpg" alt="DCT Spectrogram">
+                            <div class="diag-overlay-grid"></div>
+                            <div class="diag-scanline"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TIMELINE & CHART ROW: FULL WIDTH -->
+            <div class="card glass-card panel-timeline">
+                <div class="card-header">
+                    <h2><i class="fa-solid fa-timeline"></i> Rolling Integrity Timeline</h2>
+                    <span class="helper-text">Click timeline to seek video position</span>
+                </div>
+                <div class="card-body chart-body">
+                    <div class="chart-container">
+                        <canvas id="timelineChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- DOSSIER CARD: VERDICT & SUMMARY -->
+            <div class="card glass-card panel-verdict">
+                <div class="card-header">
+                    <h2><i class="fa-solid fa-file-invoice"></i> Forensic Verdict Dossier</h2>
+                </div>
+                <div class="card-body verdict-grid">
+                    <!-- VERDICT DISPLAY -->
+                    <div class="verdict-banner text-center" id="verdictBanner">
+                        <p class="verdict-sub">System Decision Verdict</p>
+                        <h3 class="verdict-title-huge" id="verdictTitle">AWAITING</h3>
+                        <div class="progress-bar-small-container">
+                            <div id="verdictColorBar" class="verdict-color-bar" style="background-color: var(--color-dim-slate);"></div>
+                        </div>
+                    </div>
+                    
+                    <!-- INTEGRITY SCORE -->
+                    <div class="integrity-gauge-container">
+                        <div class="integrity-circle">
+                            <svg viewBox="0 0 100 100">
+                                <circle cx="50" cy="50" r="45" class="circle-bg" />
+                                <circle cx="50" cy="50" r="45" class="circle-fill" id="integrityCircleFill" />
+                            </svg>
+                            <div class="circle-text">
+                                <span class="circle-value" id="integrityValue">--</span>
+                                <span class="circle-label">Integrity Index</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- STATISTICS METADATA -->
+                    <div class="metadata-stats">
+                        <div class="stat-item">
+                            <span class="stat-lbl">File Duration:</span>
+                            <span class="stat-val" id="metaDuration">--s</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-lbl">Frame Count:</span>
+                            <span class="stat-val" id="metaFrames">--</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-lbl">Processing Speed:</span>
+                            <span class="stat-val" id="metaFps">-- FPS</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-lbl">Face Capture rate:</span>
+                            <span class="stat-val" id="metaFaceRate">--%</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- DETECTED SEGMENTS CARD -->
+            <div class="card glass-card panel-logs">
+                <div class="card-header">
+                    <h2><i class="fa-solid fa-list-check"></i> Localized Anomaly Blocks</h2>
+                    <button class="btn btn-secondary btn-sm" id="downloadReportBtn" disabled>
+                        <i class="fa-solid fa-download"></i> Save Report
+                    </button>
+                </div>
+                <div class="card-body table-container">
+                    <table class="segments-table">
+                        <thead>
+                            <tr>
+                                <th>Timestamp</th>
+                                <th>Duration</th>
+                                <th>Frames</th>
+                                <th>Avg Anomaly</th>
+                                <th>Severity</th>
+                            </tr>
+                        </thead>
+                        <tbody id="segmentsTableBody">
+                            <tr>
+                                <td colspan="5" class="table-placeholder">No video has been analyzed yet.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <!-- MAIN DASHBOARD JS -->
+    <script src="/js/dashboard.js"></script>
+</body>
+</html>
