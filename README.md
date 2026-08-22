@@ -4,7 +4,6 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg?style=flat-square&logo=pytorch)](https://pytorch.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.95+-009688.svg?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com/)
 [![OpenCV](https://img.shields.io/badge/OpenCV-4.7+-5c3ee8.svg?style=flat-square&logo=opencv)](https://opencv.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 
 ChronosForensics is a hybrid dual-domain deep learning application designed to detect face manipulations in videos and localize them at the timestamp level. It is built to maintain robustness against lossy video compression typical of social media platforms by combining spatial convolutional embeddings and block-wise Discrete Cosine Transform (DCT) frequency patterns with recurrent temporal modeling.
 
