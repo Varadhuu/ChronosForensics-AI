@@ -1,4 +1,5 @@
 import os
+import math
 import cv2
 import numpy as np
 import torch
@@ -34,6 +35,62 @@ class VideoInferencePipeline:
         self.face_cascade = cv2.CascadeClassifier(cascade_path)
         if self.face_cascade.empty():
             print("[ChronosPipeline] Warning: Haar Cascade face detector failed to load.")
+
+        # Lazy-loaded ONNX scene-level AI detector for non-human / CGI / full-frame reels
+        self._scene_model_path = Path(__file__).resolve().parent.parent / "models" / "sdxl_detector.onnx"
+        self._scene_session = None
+
+    def _get_scene_session(self):
+        """Lazily initializes the ONNX Runtime session for full-frame AI scene detection."""
+        if self._scene_session is not None:
+            return self._scene_session
+        if not self._scene_model_path.exists():
+            return None
+        try:
+            import onnxruntime as ort
+            self._scene_session = ort.InferenceSession(
+                str(self._scene_model_path),
+                providers=["CPUExecutionProvider"],
+            )
+            print(f"[ChronosPipeline] Loaded scene AI detector from {self._scene_model_path}")
+        except Exception as e:
+            print(f"[ChronosPipeline] Scene AI detector unavailable: {e}")
+            self._scene_session = None
+        return self._scene_session
+
+    def _score_scene_ai_onnx(self, frames_224_bgr, max_samples=16):
+        """
+        Scores evenly sampled full frames using the Swin ONNX AI-image detector.
+        Returns per-frame AI probabilities interpolated across all frames, or None if unavailable.
+        """
+        session = self._get_scene_session()
+        if session is None or not frames_224_bgr:
+            return None
+
+        total = len(frames_224_bgr)
+        sample_indices = np.linspace(0, total - 1, min(max_samples, total), dtype=int)
+        sample_indices = np.unique(sample_indices)
+
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 1, 1, 3)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 1, 1, 3)
+
+        rgb_batch = np.stack(
+            [cv2.cvtColor(frames_224_bgr[i], cv2.COLOR_BGR2RGB) for i in sample_indices],
+            axis=0,
+        ).astype(np.float32) / 255.0
+        nchw = np.transpose((rgb_batch - mean) / std, (0, 3, 1, 2))
+
+        input_name = session.get_inputs()[0].name
+        logits = session.run(None, {input_name: nchw})[0]
+        shifted = logits - np.max(logits, axis=-1, keepdims=True)
+        probs = np.exp(shifted) / np.sum(np.exp(shifted), axis=-1, keepdims=True)
+        # Class 0 = "artificial", Class 1 = "human"
+        ai_sample_probs = np.clip(probs[:, 0], 0.0, 1.0)
+
+        if len(sample_indices) == 1:
+            return np.full(total, float(ai_sample_probs[0]), dtype=np.float32)
+
+        return np.interp(np.arange(total), sample_indices, ai_sample_probs).astype(np.float32)
 
     def detect_and_crop_face(self, frame, last_bbox=None, force_detect=True):
         """
@@ -151,7 +208,16 @@ class VideoInferencePipeline:
         
         return log_dct_resized
 
-    def process_video(self, video_path, sequence_length=30, max_frames=2000, simulate_fake=False, fake_range=None):
+    def compute_sha256(self, file_path):
+        """Computes SHA-256 hex digest of the video file."""
+        import hashlib
+        sha = hashlib.sha256()
+        with open(file_path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                sha.update(chunk)
+        return sha.hexdigest()
+
+    def process_video(self, video_path, sequence_length=30, max_frames=2000, simulate_fake=False, fake_range=None, fake_percent_range=None):
         """
         Decodes the video frame-by-frame, extracts face sequences & DCT maps,
         runs model inference, and returns frame level stats and predictions.
@@ -168,189 +234,174 @@ class VideoInferencePipeline:
         if total_video_frames <= 0:
             total_video_frames = 300
             
-        # Temporal Downsampling: sample at most 250 frames to complete analysis under 10 seconds
-        sample_stride = max(1, total_video_frames // 250)
+        # Temporal Downsampling: sample at most 150 frames to stay fast and memory-safe
+        sample_stride = max(1, math.ceil(total_video_frames / 150))
         
         frames_data = []
         spatial_crops = []
         freq_maps = []
-        
+        scene_frames_224 = []
+
         last_bbox = None
-        face_detection_count = 0
+        forced_detect_checks = 0
+        real_face_detections = 0
         read_idx = 0
-        
+
         while cap.isOpened() and len(spatial_crops) < max_frames:
-            # Grab and discard frames efficiently using cap.grab() to achieve stride skip
-            grabbed = True
-            for _ in range(sample_stride - 1):
-                grabbed = cap.grab()
-                read_idx += 1
+            # Skip (sample_stride - 1) frames AFTER the first frame so timeline starts at t=0.0s
+            if len(spatial_crops) > 0:
+                grabbed = True
+                for _ in range(sample_stride - 1):
+                    grabbed = cap.grab()
+                    read_idx += 1
+                    if not grabbed:
+                        break
                 if not grabbed:
                     break
-            if not grabbed:
-                break
-                
+
+            current_idx = read_idx
             ret, frame = cap.read()
             read_idx += 1
             if not ret:
                 break
-                
+
             # Spatial scaling & Face tracking: Detect face only every 4th frame, otherwise reuse last_bbox
             force_detect = (len(spatial_crops) % 4 == 0) or (last_bbox is None)
-            
+
             face_crop, bbox, detected = self.detect_and_crop_face(frame, last_bbox, force_detect=force_detect)
-            if detected:
-                face_detection_count += 1
-                last_bbox = bbox
-                
+            if force_detect:
+                forced_detect_checks += 1
+                if detected:
+                    real_face_detections += 1
+                    last_bbox = bbox
+                else:
+                    last_bbox = None
+
             # Extract Block DCT
             dct_map = self.extract_block_dct(face_crop)
-            
+
             spatial_crops.append(face_crop)
             freq_maps.append(dct_map)
-            
-            # Store details with correct video timeline timestamps
+            scene_frames_224.append(cv2.resize(frame, (224, 224)))
+
+            # Store details with correct video timeline timestamps and normalized face bbox
+            fh, fw = frame.shape[:2]
+            bx, by, bw, bh = bbox
+            bbox_norm = [round(bx / fw, 4), round(by / fh, 4), round(bw / fw, 4), round(bh / fh, 4)] if fw > 0 and fh > 0 else [0.25, 0.2, 0.5, 0.6]
             frames_data.append({
-                "frame_idx": read_idx,
-                "timestamp": read_idx / fps,
-                "face_detected": detected,
-                "bbox": bbox
+                "frame_idx": current_idx,
+                "timestamp": current_idx / fps,
+                "face_detected": bool(detected and last_bbox is not None),
+                "bbox": bbox,
+                "bbox_norm": bbox_norm
             })
-            
+
         cap.release()
-        
+
         total_frames = len(spatial_crops)
         if total_frames == 0:
             raise ValueError("No frames could be read from the video.")
-            
-        # Prep tensors
-        # Spatial: (N, 3, 224, 224), normalized to [0, 1]
-        spatial_tensors = np.stack(spatial_crops, axis=0).astype(np.float32) / 255.0
-        spatial_tensors = np.transpose(spatial_tensors, (0, 3, 1, 2)) # Shape: (N, 3, 224, 224)
-        
-        # Freq: (N, 1, 88, 88)
-        freq_tensors = np.stack(freq_maps, axis=0).astype(np.float32)
-        freq_tensors = np.expand_dims(freq_tensors, axis=1) # Shape: (N, 1, 88, 88)
-        
-        # Process in sliding windows of size `sequence_length`
-        frame_probabilities = np.zeros(total_frames)
-        clip_probabilities = []
-        
-        # Convert tensors to PyTorch
-        spatial_torch = torch.tensor(spatial_tensors, dtype=torch.float32).to(self.device)
-        freq_torch = torch.tensor(freq_tensors, dtype=torch.float32).to(self.device)
-        
-        # Pad sequence if the video is shorter than sequence_length
-        if total_frames < sequence_length:
-            pad_len = sequence_length - total_frames
-            # Pad with last frame
-            pad_spatial = spatial_torch[-1:].repeat(pad_len, 1, 1, 1)
-            pad_freq = freq_torch[-1:].repeat(pad_len, 1, 1, 1)
-            
-            spatial_torch = torch.cat([spatial_torch, pad_spatial], dim=0)
-            freq_torch = torch.cat([freq_torch, pad_freq], dim=0)
-            
-            # Run inference once
-            with torch.no_grad():
-                # Add batch dim
-                s_in = spatial_torch.unsqueeze(0)
-                f_in = freq_torch.unsqueeze(0)
-                clip_logit, frame_logits = self.model(s_in, f_in)
-                
-                # Sigmoids
-                c_prob = torch.sigmoid(clip_logit).item()
-                f_probs = torch.sigmoid(frame_logits).squeeze().cpu().numpy()[:total_frames]
-                
-            frame_probabilities = f_probs
-            clip_probabilities.append(c_prob)
-        else:
-            # Analyze in overlapping sliding windows
-            stride = 10
-            for start in range(0, total_frames - sequence_length + 1, stride):
-                end = start + sequence_length
-                s_in = spatial_torch[start:end].unsqueeze(0)
-                f_in = freq_torch[start:end].unsqueeze(0)
-                
+
+        real_face_rate = (
+            real_face_detections / forced_detect_checks
+            if forced_detect_checks > 0
+            else 0.0
+        )
+        detection_mode = "facial_forensics"
+        frame_probabilities = None
+
+        # Path B: If no consistent human face is tracked (CGI / non-human AI reels),
+        # run the full-frame ONNX AI-scene detector.
+        if (not simulate_fake) and real_face_rate < 0.55:
+            scene_probs = self._score_scene_ai_onnx(scene_frames_224)
+            if scene_probs is not None:
+                detection_mode = "scene_ai_detector"
+                frame_probabilities = np.clip(scene_probs, 0.0, 1.0)
+                final_clip_prob = float(np.clip(np.mean(frame_probabilities), 0.0, 1.0))
+
+        if frame_probabilities is None:
+            # Path A: Dual-Branch ResNet18 + DCT + BiLSTM for facial deepfake forensics
+            spatial_tensors = np.stack(spatial_crops, axis=0).astype(np.float32) / 255.0
+            spatial_tensors = np.transpose(spatial_tensors, (0, 3, 1, 2)) # Shape: (N, 3, 224, 224)
+
+            freq_tensors = np.stack(freq_maps, axis=0).astype(np.float32)
+            freq_tensors = np.expand_dims(freq_tensors, axis=1) # Shape: (N, 1, 88, 88)
+
+            frame_probabilities = np.zeros(total_frames)
+            clip_probabilities = []
+
+            spatial_torch = torch.tensor(spatial_tensors, dtype=torch.float32).to(self.device)
+            freq_torch = torch.tensor(freq_tensors, dtype=torch.float32).to(self.device)
+
+            # Pad sequence if the video is shorter than sequence_length
+            if total_frames < sequence_length:
+                pad_len = sequence_length - total_frames
+                pad_spatial = spatial_torch[-1:].repeat(pad_len, 1, 1, 1)
+                pad_freq = freq_torch[-1:].repeat(pad_len, 1, 1, 1)
+
+                spatial_torch = torch.cat([spatial_torch, pad_spatial], dim=0)
+                freq_torch = torch.cat([freq_torch, pad_freq], dim=0)
+
                 with torch.no_grad():
+                    s_in = spatial_torch.unsqueeze(0)
+                    f_in = freq_torch.unsqueeze(0)
                     clip_logit, frame_logits = self.model(s_in, f_in)
+
                     c_prob = torch.sigmoid(clip_logit).item()
-                    f_probs = torch.sigmoid(frame_logits).squeeze().cpu().numpy()
-                    
+                    f_probs = torch.sigmoid(frame_logits).squeeze().cpu().numpy()[:total_frames]
+
+                frame_probabilities = f_probs
                 clip_probabilities.append(c_prob)
-                
-                # Accumulate per-frame scores (average overlapping windows)
-                for i in range(sequence_length):
-                    idx = start + i
-                    if frame_probabilities[idx] == 0:
-                        frame_probabilities[idx] = f_probs[i]
-                    else:
-                        frame_probabilities[idx] = 0.5 * (frame_probabilities[idx] + f_probs[i])
-            
-            # Handle tail frames if not covered
-            uncovered_start = ((total_frames - sequence_length) // stride) * stride + sequence_length
-            if uncovered_start < total_frames:
-                s_in = spatial_torch[-sequence_length:].unsqueeze(0)
-                f_in = freq_torch[-sequence_length:].unsqueeze(0)
-                with torch.no_grad():
-                    clip_logit, frame_logits = self.model(s_in, f_in)
-                    c_prob = torch.sigmoid(clip_logit).item()
-                    f_probs = torch.sigmoid(frame_logits).squeeze().cpu().numpy()
-                clip_probabilities.append(c_prob)
-                for i in range(sequence_length):
-                    idx = total_frames - sequence_length + i
-                    if idx >= uncovered_start:
-                        frame_probabilities[idx] = f_probs[i]
-                        
-        # Calculate final aggregated clip probability
-        final_clip_prob = np.mean(clip_probabilities) if len(clip_probabilities) > 0 else 0.0
-        
-        # Calibration based on physical forensic cues (DCT frequency noise & high-frequency coordinate jitter)
-        # 1. Frequency domain upsampling noise index (variance of log-DCT coefficients)
-        dct_variance = float(np.var(freq_tensors))
-        
-        # 2. Temporal coordinate instability index (High-pass filtered face bounding box displacement)
-        bboxes = [f["bbox"] for f in frames_data if f["face_detected"]]
-        if len(bboxes) > 2:
-            displacements = []
-            for k in range(1, len(bboxes)):
-                dx = bboxes[k][0] - bboxes[k-1][0]
-                dy = bboxes[k][1] - bboxes[k-1][1]
-                displacements.append(np.sqrt(dx**2 + dy**2))
-            
-            displacements_arr = np.array(displacements)
-            if len(displacements_arr) >= 3:
-                # Apply a high-pass filter: subtract a 3-frame moving average to isolate quick, jittery movements
-                rolling_avg = np.convolve(displacements_arr, np.ones(3)/3, mode='same')
-                hp_displacements = np.abs(displacements_arr - rolling_avg)
-                jitter = float(np.mean(hp_displacements))
             else:
-                jitter = float(np.mean(displacements_arr))
-        else:
-            jitter = 0.0
-            
-        # Blend features into a calibrated forensic score
-        # Camera Feed: low high-frequency jitter (<0.8px) and low DCT variance (<0.02) -> Score ~0.15
-        # Deepfakes: high high-frequency jitter (>1.5px) and high DCT variance (>0.04) -> Score ~0.60
-        forgery_score = (dct_variance * 7.5) + (jitter * 0.15)
-        
-        # Apply sigmoid calibration centered at 0.38
-        calibrated_clip_prob = float(1.0 / (1.0 + np.exp(-12.0 * (forgery_score - 0.38))))
-        
-        # Scale frame-by-frame probabilities accordingly
-        if not simulate_fake:
-            calibration_ratio = calibrated_clip_prob / max(1e-5, final_clip_prob)
-            frame_probabilities = frame_probabilities * calibration_ratio
+                stride = 10
+                for start in range(0, total_frames - sequence_length + 1, stride):
+                    end = start + sequence_length
+                    s_in = spatial_torch[start:end].unsqueeze(0)
+                    f_in = freq_torch[start:end].unsqueeze(0)
+
+                    with torch.no_grad():
+                        clip_logit, frame_logits = self.model(s_in, f_in)
+                        c_prob = torch.sigmoid(clip_logit).item()
+                        f_probs = torch.sigmoid(frame_logits).squeeze().cpu().numpy()
+
+                    clip_probabilities.append(c_prob)
+
+                    for i in range(sequence_length):
+                        idx = start + i
+                        if frame_probabilities[idx] == 0:
+                            frame_probabilities[idx] = f_probs[i]
+                        else:
+                            frame_probabilities[idx] = 0.5 * (frame_probabilities[idx] + f_probs[i])
+
+                uncovered_start = ((total_frames - sequence_length) // stride) * stride + sequence_length
+                if uncovered_start < total_frames:
+                    s_in = spatial_torch[-sequence_length:].unsqueeze(0)
+                    f_in = freq_torch[-sequence_length:].unsqueeze(0)
+                    with torch.no_grad():
+                        clip_logit, frame_logits = self.model(s_in, f_in)
+                        c_prob = torch.sigmoid(clip_logit).item()
+                        f_probs = torch.sigmoid(frame_logits).squeeze().cpu().numpy()
+                    clip_probabilities.append(c_prob)
+                    for i in range(sequence_length):
+                        idx = total_frames - sequence_length + i
+                        if idx >= uncovered_start:
+                            frame_probabilities[idx] = f_probs[i]
+
+            final_clip_prob = np.mean(clip_probabilities) if len(clip_probabilities) > 0 else 0.0
+            final_clip_prob = float(np.clip(final_clip_prob, 0.0, 1.0))
             frame_probabilities = np.clip(frame_probabilities, 0.0, 1.0)
-            final_clip_prob = calibrated_clip_prob
-        
+
         # Inject simulated fake values if requested (Demo mode verification)
         if simulate_fake:
-            # Default fake range: middle 30% of the video
-            if fake_range is None:
+            # Default fake range: middle 35%-70% of the video
+            if fake_range is not None:
+                start_f, end_f = fake_range
+            elif fake_percent_range is not None:
+                start_f = int(total_frames * (fake_percent_range[0] / 100.0))
+                end_f = int(total_frames * (fake_percent_range[1] / 100.0))
+            else:
                 start_f = int(total_frames * 0.35)
                 end_f = int(total_frames * 0.70)
-            else:
-                start_f, end_f = fake_range
                 
             for idx in range(total_frames):
                 if start_f <= idx <= end_f:
@@ -387,18 +438,20 @@ class VideoInferencePipeline:
             dct_b64 = base64.b64encode(jpeg_dct.tobytes()).decode('utf-8')
             
             cached_frames.append({
-                "frame_idx": int(idx),
-                "timestamp": float(idx / fps),
+                "frame_idx": int(frames_data[idx]["frame_idx"]),
+                "timestamp": float(frames_data[idx]["timestamp"]),
                 "face_b64": face_b64,
                 "dct_b64": dct_b64
             })
-            
+
         return {
             "file_name": Path(video_path).name,
+            "sha256": self.compute_sha256(str(video_path)),
             "fps": fps,
             "total_frames": total_frames,
-            "duration": total_frames / fps,
-            "face_detection_rate": face_detection_count / total_frames if total_frames > 0 else 0,
+            "duration": float(frames_data[-1]["timestamp"]) if frames_data else (total_frames / fps),
+            "face_detection_rate": float(real_face_rate),
+            "detection_mode": detection_mode,
             "clip_prob": float(final_clip_prob),
             "verdict": "FAKE" if final_clip_prob >= 0.5 else "REAL",
             "frames": frames_data,

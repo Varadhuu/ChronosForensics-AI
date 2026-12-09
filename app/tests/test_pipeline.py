@@ -10,6 +10,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".
 from app.backend.model import ChronosForensicsModel, FrequencyBranch, SpatialBranch
 from app.backend.pipeline import VideoInferencePipeline
 from app.backend.reporter import ForensicReporter
+from app.backend.services.reel_overlay import build_reel_overlay_summary
 
 class TestChronosModel(unittest.TestCase):
     def test_frequency_branch_shape(self):
@@ -107,6 +108,105 @@ class TestForensicReporter(unittest.TestCase):
         self.assertAlmostEqual(seg["end_time"], 2.5)
         self.assertAlmostEqual(seg["duration"], 1.6)
         self.assertEqual(seg["risk_level"], "CRITICAL")
+
+    def test_reel_overlay_ai_altered_and_authentic(self):
+        """
+        Verify Reel Overlay service computes AI percentage, timeline zones, and authentic status.
+        """
+        fake_report = {
+            "metadata": {
+                "file_name": "reel_fake.mp4",
+                "sha256": "deadbeef12345678",
+                "duration": 10.0,
+                "duration_fmt": "00:10.00",
+                "integrity_index": 0.12,
+                "global_verdict": "FAKE",
+                "global_confidence": 0.88,
+                "analysis_date": "2026-12-09 20:25:00",
+            },
+            "flagged_segments": [
+                {"start_time": 3.0, "end_time": 7.0, "start_time_fmt": "00:03.00", "end_time_fmt": "00:07.00", "duration": 4.0, "avg_confidence": 0.91}
+            ],
+        }
+        reel_fake = build_reel_overlay_summary(fake_report)
+        self.assertEqual(reel_fake["status"], "AI_ALTERED")
+        self.assertFalse(reel_fake["is_authentic"])
+        self.assertAlmostEqual(reel_fake["ai_duration_percent"], 40.0)
+        self.assertEqual(len(reel_fake["timeline_zones"]), 3)
+
+        real_report = {
+            "metadata": {
+                "file_name": "reel_real.mp4",
+                "sha256": "cafebabe87654321",
+                "duration": 8.0,
+                "duration_fmt": "00:08.00",
+                "integrity_index": 0.96,
+                "global_verdict": "REAL",
+                "global_confidence": 0.04,
+                "analysis_date": "2026-12-09 20:25:00",
+            },
+            "flagged_segments": [],
+        }
+        reel_real = build_reel_overlay_summary(real_report)
+        self.assertEqual(reel_real["status"], "AUTHENTIC")
+        self.assertTrue(reel_real["is_authentic"])
+        self.assertEqual(reel_real["ai_duration_percent"], 0.0)
+        self.assertEqual(reel_real["altered_region"], "None (Authentic)")
+
+    def test_reel_overlay_scene_ai_detector_region(self):
+        """
+        Verify scene_ai_detector mode labels altered_region as full-frame CGI/synthetic.
+        """
+        scene_fake_report = {
+            "metadata": {
+                "file_name": "cgi_bunny.mp4",
+                "sha256": "abcd1234",
+                "duration": 10.0,
+                "duration_fmt": "00:10.00",
+                "face_detection_rate": 0.25,
+                "detection_mode": "scene_ai_detector",
+                "integrity_index": 0.01,
+                "global_verdict": "FAKE",
+                "global_confidence": 0.99,
+                "analysis_date": "2026-12-09 22:05:00",
+            },
+            "flagged_segments": [
+                {"start_time": 0.0, "end_time": 10.0, "start_time_fmt": "00:00.00", "end_time_fmt": "00:10.00", "duration": 10.0, "avg_confidence": 0.99}
+            ],
+        }
+        overlay = build_reel_overlay_summary(scene_fake_report)
+        self.assertEqual(overlay["status"], "AI_ALTERED")
+        self.assertEqual(overlay["altered_region"], "Full-Frame Synthetic / CGI Scene")
+        self.assertIn("synthetic scene content", overlay["plain_summary"].lower())
+
+    def test_pipeline_scene_routing_when_no_consistent_human_face(self):
+        """
+        Verify low face_detection_rate routes to scene_ai_detector without inflating face_detection_rate.
+        """
+        import os
+        import tempfile
+        import cv2
+        from unittest.mock import patch
+        from app.backend.pipeline import VideoInferencePipeline
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vid_path = os.path.join(tmpdir, "synthetic_no_face.mp4")
+            fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+            out = cv2.VideoWriter(vid_path, fourcc, 10.0, (320, 240))
+            for _ in range(20):
+                frame = np.zeros((240, 320, 3), dtype=np.uint8)
+                cv2.circle(frame, (160, 120), 40, (200, 180, 100), -1)
+                out.write(frame)
+            out.release()
+
+            pipeline = VideoInferencePipeline()
+            with patch.object(pipeline, "_score_scene_ai_onnx", return_value=np.full(20, 0.96, dtype=np.float32)):
+                res = pipeline.process_video(vid_path, sequence_length=10, simulate_fake=False)
+
+            self.assertEqual(res["detection_mode"], "scene_ai_detector")
+            self.assertEqual(res["face_detection_rate"], 0.0)
+            self.assertEqual(res["verdict"], "FAKE")
+            self.assertGreater(res["clip_prob"], 0.9)
 
 
 if __name__ == "__main__":
