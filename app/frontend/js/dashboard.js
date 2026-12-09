@@ -311,6 +311,21 @@ function renderTimelineLogs(data) {
 
 // 6. CHART.JS TIMELINE RENDER WITH SEEK POINTER
 function drawTimelineChart(data) {
+    if (typeof Chart === 'undefined') {
+        console.warn('Chart.js library is not loaded. Timeline chart rendering skipped.');
+        const container = document.querySelector('.chart-container');
+        if (container) {
+            container.innerHTML = `
+                <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--color-orange); font-family: var(--font-mono); font-size: 14px; text-align: center; gap: 8px;">
+                    <div><i class="fa-solid fa-triangle-exclamation" style="font-size: 24px; color: var(--color-magenta);"></i></div>
+                    <div>Chart.js Library Not Loaded</div>
+                    <div style="font-size: 11px; color: var(--color-slate);">Timeline chart cannot be displayed. Rest of the forensic report is fully functional.</div>
+                </div>
+            `;
+        }
+        return;
+    }
+
     if (timelineChart) {
         timelineChart.destroy();
     }
@@ -540,6 +555,12 @@ function resetDashboard() {
         </tr>
     `;
     
+    // Restore canvas if it was replaced by offline placeholder
+    const container = document.querySelector('.chart-container');
+    if (container && !document.getElementById('timelineChart')) {
+        container.innerHTML = '<canvas id="timelineChart"></canvas>';
+    }
+
     if (timelineChart) {
         timelineChart.destroy();
         timelineChart = null;
