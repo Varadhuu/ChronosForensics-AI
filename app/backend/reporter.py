@@ -13,18 +13,19 @@ class ForensicReporter:
 
     def smooth_predictions(self, frame_probs, window_size=5):
         """
-        Applies a moving average filter to smooth frame probabilities and reduce high-frequency noise.
+        Applies a moving average filter using edge replication so boundary frames
+        are not artificially pulled down toward zero.
         """
         if len(frame_probs) == 0:
             return np.array([])
         if len(frame_probs) < window_size:
             return np.array(frame_probs)
-            
-        kernel = np.ones(window_size) / window_size
-        # Mode='same' keeps the output length identical
-        smoothed = np.convolve(frame_probs, kernel, mode='same')
-        
-        # Convolve edge frames can be padded or left alone. We clip values just in case.
+
+        pad_left = window_size // 2
+        pad_right = window_size - 1 - pad_left
+        padded = np.pad(np.asarray(frame_probs, dtype=np.float32), (pad_left, pad_right), mode="edge")
+        kernel = np.ones(window_size, dtype=np.float32) / window_size
+        smoothed = np.convolve(padded, kernel, mode="valid")
         return np.clip(smoothed, 0.0, 1.0)
 
     def format_timestamp(self, seconds):
@@ -36,71 +37,59 @@ class ForensicReporter:
         hundredths = int((seconds - int(seconds)) * 100)
         return f"{minutes:02d}:{secs:02d}.{hundredths:02d}"
 
+    def _build_segment(self, frames_data, smoothed_probs, start_idx, end_idx_exclusive, fps):
+        """Builds a localized segment record using actual frame timestamps when present."""
+        last_idx = end_idx_exclusive - 1
+        start_time = float(frames_data[start_idx]["timestamp"]) if start_idx < len(frames_data) and "timestamp" in frames_data[start_idx] else (start_idx / fps)
+        end_time = float(frames_data[last_idx]["timestamp"]) if last_idx < len(frames_data) and "timestamp" in frames_data[last_idx] else (last_idx / fps)
+        start_frame = int(frames_data[start_idx]["frame_idx"]) if start_idx < len(frames_data) and "frame_idx" in frames_data[start_idx] else start_idx
+        end_frame = int(frames_data[last_idx]["frame_idx"]) if last_idx < len(frames_data) and "frame_idx" in frames_data[last_idx] else last_idx
+
+        segment_probs = smoothed_probs[start_idx:end_idx_exclusive]
+        avg_conf = float(np.mean(segment_probs))
+        max_conf = float(np.max(segment_probs))
+        duration = max(1.0 / fps, (end_time - start_time) + (1.0 / fps))
+
+        return {
+            "start_frame": start_frame,
+            "end_frame": end_frame,
+            "start_time": start_time,
+            "end_time": end_time,
+            "start_time_fmt": self.format_timestamp(start_time),
+            "end_time_fmt": self.format_timestamp(end_time),
+            "duration": float(duration),
+            "avg_confidence": avg_conf,
+            "max_confidence": max_conf,
+            "risk_level": "CRITICAL" if avg_conf >= 0.8 else "SUSPICIOUS",
+        }
+
     def localize_manipulated_segments(self, frames_data, smoothed_probs, fps, threshold=None):
         """
         Identifies contiguous sequences where smoothed probability exceeds the threshold.
         """
         total_frames = len(smoothed_probs)
-        min_frames = int(self.min_segment_duration_sec * fps)
-        
+        min_frames = max(1, int(self.min_segment_duration_sec * fps))
+
         if threshold is None:
             threshold = self.threshold
-            
+
         segments = []
         in_segment = False
         start_idx = 0
-        
+
         for idx in range(total_frames):
-            prob = smoothed_probs[idx]
-            is_flagged = prob >= threshold
-            
+            is_flagged = smoothed_probs[idx] >= threshold
             if is_flagged and not in_segment:
-                # Segment starts
                 in_segment = True
                 start_idx = idx
             elif not is_flagged and in_segment:
-                # Segment ends
                 in_segment = False
-                duration_frames = idx - start_idx
-                if duration_frames >= min_frames:
-                    segment_probs = smoothed_probs[start_idx:idx]
-                    avg_conf = float(np.mean(segment_probs))
-                    max_conf = float(np.max(segment_probs))
-                    
-                    segments.append({
-                        "start_frame": start_idx,
-                        "end_frame": idx - 1,
-                        "start_time": start_idx / fps,
-                        "end_time": (idx - 1) / fps,
-                        "start_time_fmt": self.format_timestamp(start_idx / fps),
-                        "end_time_fmt": self.format_timestamp((idx - 1) / fps),
-                        "duration": (idx - start_idx) / fps,
-                        "avg_confidence": avg_conf,
-                        "max_confidence": max_conf,
-                        "risk_level": "CRITICAL" if avg_conf >= 0.8 else "SUSPICIOUS"
-                    })
-                    
-        # Handle segment extending to the last frame
-        if in_segment:
-            duration_frames = total_frames - start_idx
-            if duration_frames >= min_frames:
-                segment_probs = smoothed_probs[start_idx:total_frames]
-                avg_conf = float(np.mean(segment_probs))
-                max_conf = float(np.max(segment_probs))
-                
-                segments.append({
-                    "start_frame": start_idx,
-                    "end_frame": total_frames - 1,
-                    "start_time": start_idx / fps,
-                    "end_time": (total_frames - 1) / fps,
-                    "start_time_fmt": self.format_timestamp(start_idx / fps),
-                    "end_time_fmt": self.format_timestamp((total_frames - 1) / fps),
-                    "duration": (total_frames - start_idx) / fps,
-                    "avg_confidence": avg_conf,
-                    "max_confidence": max_conf,
-                    "risk_level": "CRITICAL" if avg_conf >= 0.8 else "SUSPICIOUS"
-                })
-                
+                if (idx - start_idx) >= min_frames:
+                    segments.append(self._build_segment(frames_data, smoothed_probs, start_idx, idx, fps))
+
+        if in_segment and (total_frames - start_idx) >= min_frames:
+            segments.append(self._build_segment(frames_data, smoothed_probs, start_idx, total_frames, fps))
+
         return segments
 
     def generate_report_data(self, pipeline_result):
@@ -158,11 +147,13 @@ class ForensicReporter:
         report_data = {
             "metadata": {
                 "file_name": pipeline_result["file_name"],
+                "sha256": pipeline_result.get("sha256", "N/A"),
                 "fps": fps,
                 "total_frames": pipeline_result["total_frames"],
                 "duration": pipeline_result["duration"],
                 "duration_fmt": self.format_timestamp(pipeline_result["duration"]),
                 "face_detection_rate": pipeline_result["face_detection_rate"],
+                "detection_mode": pipeline_result.get("detection_mode", "facial_forensics"),
                 "analysis_date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "integrity_index": float(1.0 - pipeline_result["clip_prob"]),
                 "global_verdict": pipeline_result["verdict"],
@@ -393,6 +384,10 @@ class ForensicReporter:
             <tr>
                 <td class="label">Manipulated Fraction:</td>
                 <td colspan="3">{suspicious_percent:.1f}% of entire timeline ({total_suspicious_duration:.2f} seconds)</td>
+            </tr>
+            <tr>
+                <td class="label">SHA-256 Digest:</td>
+                <td colspan="3" style="word-break: break-all; font-size: 11px;">{meta.get('sha256', 'N/A')}</td>
             </tr>
         </table>
     </div>

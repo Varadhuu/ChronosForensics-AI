@@ -3,9 +3,12 @@ torchvision
 opencv-python
 numpy
 scipy
+onnxruntime
 fastapi
 uvicorn[standard]
 python-multipart
 scikit-learn
 jinja2
 matplotlib
+yt-dlp
+requests
